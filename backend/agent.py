@@ -45,6 +45,9 @@ PARAMETER_UNIT = re.compile(
 )
 CONTEXT_LENGTH = re.compile(r"\b(?:512|1024|2048)\b")
 AUTHOR_QUERY = re.compile(r"(作者|author|署名|第\s*[0-9一二三四五六七八九十]+\s*作者)", re.I)
+COMPARISON_QUERY = re.compile(
+    r"(相比|对比|比较|区别|差异|前者|后者|分别|vs\.?|versus)", re.I
+)
 NUMBER_UNIT_EVIDENCE = re.compile(
     r"\b\d+(?:\.\d+)?\s*(?:tokens?|gpus?|layers?|heads?|dimensions?|"
     r"parameters?|billion|million|[BMK]\b|BLEU|%)\b"
@@ -317,8 +320,76 @@ def _multi_paper_hits(question: str, paper_ids: list[str], top_k: int) -> list[d
     return selected[:top_k]
 
 
+def _comparison_hits(question: str, paper_ids: list[str], top_k: int) -> list[dict[str, Any]]:
+    """比较题先按论文保底，再用原 RRF 分数填满剩余证据席位。"""
+    per_paper = min(2, max(1, top_k // max(1, len(paper_ids))))
+    numeric_comparison = bool(
+        PARAMETER_QUERY.search(question)
+        or CONTEXT_QUERY.search(question)
+        or NUMERIC_QUERY.search(question)
+    )
+    selected: list[dict[str, Any]] = []
+    remaining: list[dict[str, Any]] = []
+    seen: set[tuple[str, int, str]] = set()
+
+    def add(hit: dict[str, Any]) -> bool:
+        key = (hit["paper_id"], hit["page"], hit.get("text", ""))
+        if key in seen:
+            return False
+        seen.add(key)
+        selected.append(hit)
+        return True
+
+    for paper_id in paper_ids:
+        hits = INDEX.search(question, [paper_id], top_k=max(8, top_k * 2))
+        if numeric_comparison:
+            seen_in_paper = {(hit["page"], hit.get("text", "")) for hit in hits}
+            for chunk in all_chunks([paper_id]):
+                key = (chunk["page"], chunk.get("text", ""))
+                if key in seen_in_paper:
+                    continue
+                hits.append(
+                    {
+                        "paper_id": chunk["paper_id"],
+                        "page": chunk["page"],
+                        "heading": chunk["heading"],
+                        "text": chunk["text"],
+                        "bbox": chunk["bbox"],
+                        "score": 0.0,
+                        "sparse": 0.0,
+                        "dense": 0.0,
+                    }
+                )
+        hits.sort(
+            key=lambda hit: (
+                *_evidence_priority(hit.get("text", ""), question),
+                hit["score"],
+            ),
+            reverse=True,
+        )
+        remaining.extend(hits)
+        for hit in hits[:per_paper]:
+            add(hit)
+
+    selected.sort(
+        key=lambda hit: (
+            *_evidence_priority(hit.get("text", ""), question),
+            hit["score"],
+        ),
+        reverse=True,
+    )
+    remaining.sort(key=lambda hit: hit["score"], reverse=True)
+    for hit in remaining:
+        if len(selected) >= top_k:
+            break
+        add(hit)
+    return selected[:top_k]
+
+
 def _retrieve_hits(question: str, paper_ids: list[str], top_k: int) -> list[dict[str, Any]]:
     if len(paper_ids) > 1:
+        if COMPARISON_QUERY.search(question):
+            return _comparison_hits(question, paper_ids, top_k)
         return _multi_paper_hits(question, paper_ids, top_k)
     candidate_k = max(top_k * 3, 24) if AUTHOR_QUERY.search(question) else top_k
     hits = INDEX.search(question, paper_ids or None, top_k=candidate_k)
