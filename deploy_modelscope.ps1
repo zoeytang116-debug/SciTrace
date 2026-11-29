@@ -1,13 +1,14 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$Push
 )
 
 $ErrorActionPreference = "Stop"
 $projectRoot = (Resolve-Path -LiteralPath $PSScriptRoot).Path
-$excludedDirectories = @(".venv", ".git", ".archive", "__pycache__")
+$excludedDirectories = @(".venv", ".git", ".archive", "__pycache__",
+    "01-省赛存档", "02-国赛交付", "_keepalive")
 $excludedExtensions = @(".pyc", ".log", ".out", ".err")
-$excludedFiles = @(".env")
+$excludedFiles = @(".env", "00-Codex入口.md", "00-从这里看.md")
 
 function Test-ExcludedPath {
     param([string]$RelativePath)
