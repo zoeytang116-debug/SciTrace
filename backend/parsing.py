@@ -354,17 +354,49 @@ def _extract_author_details(
     return details, unique_affiliations
 
 
+def _author_block_segment(
+    page: fitz.Page,
+    first_page: list[Segment],
+    title_seg: Segment,
+    abstract_y: float,
+) -> Segment | None:
+    """把标题与 Abstract 之间的署名和机构行合并为独立 Authors 块。"""
+    title_bottom = _title_bottom(first_page, title_seg)
+    lines = []
+    for line in _page_lines(page):
+        y0 = line["bbox"][1]
+        text = " ".join(line["text"].split())
+        if not (title_bottom - 2 <= y0 < abstract_y):
+            continue
+        if not text or re.match(r"^arxiv:", text, re.I):
+            continue
+        lines.append((line["bbox"], text))
+    if not lines:
+        return None
+    xs = [bbox[0] for bbox, _ in lines] + [bbox[2] for bbox, _ in lines]
+    ys = [bbox[1] for bbox, _ in lines] + [bbox[3] for bbox, _ in lines]
+    text = " ".join(text for _, text in lines).strip()
+    if len(text) < 40:
+        return None
+    return Segment(
+        page=1,
+        text=text,
+        bbox=[round(min(xs), 1), round(min(ys), 1), round(max(xs), 1), round(max(ys), 1)],
+        heading="Authors",
+    )
+
+
 def _guess_title_authors(
     doc: fitz.Document,
     segments: list[Segment],
     body_size: float,
-) -> tuple[str, str, list[dict[str, Any]], list[str]]:
+) -> tuple[str, str, list[dict[str, Any]], list[str], Segment | None]:
     """首页最大字号块视为标题，标题下方紧邻的小字块视为作者。
 
     关键点：按「字号最大 + 长度合理」双重条件筛选，避免把正文长句误判成标题。
     """
     if not segments:
-        return "未命名文献", "", [], []
+        return "未命名文献", "", [], [], None
     first_page = [s for s in segments if s.page == 1] or segments[:5]
     scored: list[tuple[float, int, Segment]] = []
     for s in first_page[:15]:
@@ -379,7 +411,7 @@ def _guess_title_authors(
             continue
         scored.append((_block_font_size(s), len(text), s))
     if not scored:
-        return first_page[0].text[:120], "", [], []
+        return first_page[0].text[:120], "", [], [], None
     title_seg = max(scored, key=lambda t: (t[0], t[1]))[2]
     title = re.sub(
         r"^(research|original article|article)\s*[:\-]?\s*",
@@ -397,19 +429,21 @@ def _guess_title_authors(
         ),
         default=title_seg.bbox[3] + 240,
     )
+    title_bottom = _title_bottom(first_page, title_seg)
     author_details, affiliations = _extract_author_details(
         doc[0],
-        _title_bottom(first_page, title_seg),
+        title_bottom,
         abstract_y,
         body_size,
     )
+    author_segment = _author_block_segment(doc[0], first_page, title_seg, abstract_y)
     authors = ", ".join(detail["name"] for detail in author_details)
     if not authors:
         for seg in first_page[idx + 1: idx + 4]:
             if len(seg.text) < 400 and re.search(r"[A-Z][a-z]+\s+[A-Za-z\.\-\s,&]{2,}", seg.text):
                 authors = seg.text.strip()
                 break
-    return title.strip(), authors.strip(), author_details, affiliations
+    return title.strip(), authors.strip(), author_details, affiliations, author_segment
 
 
 def _extract_abstract(segments: list[Segment]) -> str:
@@ -827,6 +861,7 @@ def parse_pdf(path: Path, paper_id: str) -> ParseResult:
         title, authors = f"{path.stem}（扫描件）", ""
         author_details: list[dict[str, Any]] = []
         affiliations: list[str] = []
+        author_segment = None
         abstract = ""
         references: list[dict[str, str]] = []
         tables: list[dict[str, Any]] = []
@@ -835,7 +870,9 @@ def parse_pdf(path: Path, paper_id: str) -> ParseResult:
             ocr_note = "未配置视觉模型，扫描件仅完成图像级入库"
     else:
         segments, outline = _collect_segments(doc, body_size)
-        title, authors, author_details, affiliations = _guess_title_authors(doc, segments, body_size)
+        title, authors, author_details, affiliations, author_segment = _guess_title_authors(
+            doc, segments, body_size
+        )
         abstract = _extract_abstract(segments)
         references = _extract_references(doc, segments)
         tables = [t for pno in range(min(6, doc.page_count)) for t in _detect_tables(doc[pno])]
@@ -844,6 +881,19 @@ def parse_pdf(path: Path, paper_id: str) -> ParseResult:
 
     body_text = " ".join(s.text for s in segments)
     chunks = _chunk_segments(segments)
+    if author_segment:
+        chunks.insert(
+            0,
+            {
+                "page": author_segment.page,
+                "heading": author_segment.heading,
+                "text": author_segment.text,
+                "bbox": author_segment.bbox,
+                "ord": 0,
+            },
+        )
+        for index, chunk in enumerate(chunks):
+            chunk["ord"] = index
     year, year_source = _extract_document_year(path, doc, references)
 
     meta = {

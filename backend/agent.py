@@ -44,6 +44,13 @@ PARAMETER_UNIT = re.compile(
     r"\b\d+(?:\.\d+)?\s*(?:[BM]\b|billion|million)\b", re.I
 )
 CONTEXT_LENGTH = re.compile(r"\b(?:512|1024|2048)\b")
+AUTHOR_QUERY = re.compile(r"(作者|author|署名|第\s*[0-9一二三四五六七八九十]+\s*作者)", re.I)
+NUMBER_UNIT_EVIDENCE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:tokens?|gpus?|layers?|heads?|dimensions?|"
+    r"parameters?|billion|million|[BMK]\b|BLEU|%)\b"
+    r"|\b\d+\s+(?:NVIDIA\s+)?(?:P100|V100|A100|H100)\b",
+    re.I,
+)
 
 
 def plan_task(question: str, paper_ids: list[str], intent_override: str = "") -> dict[str, Any]:
@@ -175,13 +182,59 @@ def _context_evidence_score(text: str) -> float:
     return score
 
 
+def _numeric_evidence_score(text: str, question: str) -> float:
+    """数值题按字段邻近的“数字 + 单位”加权，避免只命中关键词却漏掉答案。"""
+    text = _normalize_pdf_text(text)
+    score = min(len(NUMBER_UNIT_EVIDENCE.findall(text)), 8) * 0.5
+    if CONTEXT_QUERY.search(question):
+        if re.search(
+            r"(?:context|context window|sequence length).{0,80}\b(?:512|1024|2048)\b"
+            r"|\b(?:512|1024|2048)\b.{0,80}(?:tokens?|context)",
+            text,
+            re.I | re.S,
+        ):
+            score += 5
+        if re.search(r"\b512\b.{0,40}\b1024\b", text, re.I | re.S):
+            score += 4
+    if PARAMETER_QUERY.search(question):
+        if re.search(
+            r"\b\d+(?:\.\d+)?\s*(?:billion|million|[BM])\s+parameters?"
+            r"|parameters?.{0,60}\b\d+(?:\.\d+)?\s*(?:billion|million|[BM])\b",
+            text,
+            re.I | re.S,
+        ):
+            score += 5
+    if re.search(r"GPU", question, re.I):
+        if re.search(
+            r"\b\d+\s+(?:NVIDIA\s+)?(?:P100|V100|A100|H100)\s+GPUs?\b"
+            r"|\b\d+\s+GPUs?\b",
+            text,
+            re.I,
+        ):
+            score += 6
+    if re.search(r"BLEU", question, re.I) and re.search(
+        r"\b\d+(?:\.\d+)?\s*BLEU\b", text, re.I
+    ):
+        score += 5
+    return score
+
+
 def _evidence_priority(text: str, question: str) -> tuple[float, int]:
     if PARAMETER_QUERY.search(question):
-        return _parameter_evidence_score(text), len(NUMERIC_EVIDENCE.findall(text))
+        return (
+            _parameter_evidence_score(text) + _numeric_evidence_score(text, question),
+            len(NUMERIC_EVIDENCE.findall(text)),
+        )
     if CONTEXT_QUERY.search(question):
-        return _context_evidence_score(text), len(NUMERIC_EVIDENCE.findall(text))
+        return (
+            _context_evidence_score(text) + _numeric_evidence_score(text, question),
+            len(NUMERIC_EVIDENCE.findall(text)),
+        )
     if NUMERIC_QUERY.search(question):
-        return float(len(NUMERIC_EVIDENCE.findall(text))), 0
+        return (
+            _numeric_evidence_score(text, question),
+            len(NUMERIC_EVIDENCE.findall(text)),
+        )
     return 0.0, 0
 
 
@@ -243,6 +296,13 @@ def _multi_paper_hits(question: str, paper_ids: list[str], top_k: int) -> list[d
         for hit in hits[:per_paper]:
             add(hit)
 
+    selected.sort(
+        key=lambda hit: (
+            *_evidence_priority(hit.get("text", ""), question),
+            hit["score"],
+        ),
+        reverse=True,
+    )
     remaining.sort(
         key=lambda hit: (
             *_evidence_priority(hit.get("text", ""), question),
@@ -260,7 +320,31 @@ def _multi_paper_hits(question: str, paper_ids: list[str], top_k: int) -> list[d
 def _retrieve_hits(question: str, paper_ids: list[str], top_k: int) -> list[dict[str, Any]]:
     if len(paper_ids) > 1:
         return _multi_paper_hits(question, paper_ids, top_k)
-    return INDEX.search(question, paper_ids or None, top_k=top_k)
+    candidate_k = max(top_k * 3, 24) if AUTHOR_QUERY.search(question) else top_k
+    hits = INDEX.search(question, paper_ids or None, top_k=candidate_k)
+    if AUTHOR_QUERY.search(question):
+        seen = {(hit["paper_id"], hit["page"], hit["text"]) for hit in hits}
+        for chunk in all_chunks(paper_ids or None):
+            key = (chunk["paper_id"], chunk["page"], chunk["text"])
+            if chunk.get("heading") != "Authors" or key in seen:
+                continue
+            hits.append(
+                {
+                    "paper_id": chunk["paper_id"],
+                    "page": chunk["page"],
+                    "heading": chunk["heading"],
+                    "text": chunk["text"],
+                    "bbox": chunk["bbox"],
+                    "score": 0.0,
+                    "sparse": 0.0,
+                    "dense": 0.0,
+                }
+            )
+        hits.sort(
+            key=lambda hit: (hit.get("heading") == "Authors", hit["score"]),
+            reverse=True,
+        )
+    return hits[:top_k]
 
 
 async def answer(question: str, paper_ids: list[str], intent: str = "") -> dict[str, Any]:
