@@ -105,6 +105,15 @@ def _evidence_block(hits: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any
     return "\n\n".join(lines), citations
 
 
+def _structured_failure(operation: str, exc: Exception) -> str:
+    reason = (
+        "模型返回内容不是合法 JSON"
+        if isinstance(exc, ValueError)
+        else "模型服务调用失败"
+    )
+    return f"{operation}失败：{reason}（{type(exc).__name__}），已降级"
+
+
 def _normalize_pdf_text(text: str) -> str:
     return (
         text.replace("ﬁ", "fi")
@@ -381,12 +390,27 @@ async def compare(prompt_aspect: str, paper_ids: list[str]) -> dict[str, Any]:
         return {"plan": plan, "table": fallback_table, "summary": _extractive_answer(prompt_aspect, []), "degraded": True}
 
     system = llm.GUARDRAIL + "\n对比时必须逐条列出差异，不得把 A 文献的结论安到 B 文献上。"
-    out = await llm.chat_json(
-        f"【各文献证据】\n{combined}\n\n【对比维度】\n{prompt_aspect}\n\n"
-        '输出 JSON：{"dimensions":["维度1",...],"rows":[{"paper":"文献名","values":["该维度结论（含[Pn]）",...]}],'
-        '"summary":"结论性对比分析，200字内","differences":["关键差异1","关键差异2"]}',
-        system=system,
-    )
+    try:
+        out = await llm.chat_json(
+            f"【各文献证据】\n{combined}\n\n【对比维度】\n{prompt_aspect}\n\n"
+            '输出 JSON：{"dimensions":["维度1",...],"rows":[{"paper":"文献名","values":["该维度结论（含[Pn]）",...]}],'
+            '"summary":"结论性对比分析，200字内","differences":["关键差异1","关键差异2"]}',
+            system=system,
+        )
+        if not isinstance(out, dict):
+            raise ValueError("模型 JSON 顶层不是对象")
+    except Exception as exc:
+        reason = _structured_failure("跨文对比", exc)
+        return {
+            "plan": plan,
+            "degraded": True,
+            "error": reason,
+            "table": fallback_table,
+            "summary": reason,
+            "dimensions": [],
+            "rows": [],
+            "differences": [],
+        }
     return {"plan": plan, "degraded": False, **out}
 
 
@@ -409,13 +433,27 @@ async def survey(paper_ids: list[str]) -> dict[str, Any]:
             "survey": f"未配置模型，以下为结构化素材：\n{digest}",
         }
 
-    out = await llm.chat_json(
-        f"【文献清单】\n{digest}\n\n【引用图谱统计】基石论文：{g['stats']['seminal']}；节点 {g['stats']['n_nodes']}，边 {g['stats']['n_edges']}\n"
-        f"【Future Work 原文】\n" + "\n".join(f"- {f['text'][:300]}" for f in fw) + "\n\n"
-        '输出 JSON：{"survey":"领域短综述，400字内，含技术演进脉络","milestones":["里程碑1",...],'
-        '"future_work":["仍待解决的方向1",...],"deprecated_ideas":["已被后续论文解决的旧想法",...]}',
-        system=llm.GUARDRAIL,
-    )
+    try:
+        out = await llm.chat_json(
+            f"【文献清单】\n{digest}\n\n【引用图谱统计】基石论文：{g['stats']['seminal']}；节点 {g['stats']['n_nodes']}，边 {g['stats']['n_edges']}\n"
+            f"【Future Work 原文】\n" + "\n".join(f"- {f['text'][:300]}" for f in fw) + "\n\n"
+            '输出 JSON：{"survey":"领域短综述，400字内，含技术演进脉络","milestones":["里程碑1",...],'
+            '"future_work":["仍待解决的方向1",...],"deprecated_ideas":["已被后续论文解决的旧想法",...]}',
+            system=llm.GUARDRAIL,
+        )
+        if not isinstance(out, dict):
+            raise ValueError("模型 JSON 顶层不是对象")
+    except Exception as exc:
+        reason = _structured_failure("综述生成", exc)
+        return {
+            "degraded": True,
+            "error": reason,
+            "graph": g,
+            "future_work": fw,
+            "survey": f"{reason}\n\n以下为结构化素材：\n{digest}",
+            "milestones": [],
+            "deprecated_ideas": [],
+        }
     return {"degraded": False, "graph": g, "future_work": fw, **out}
 
 
@@ -435,21 +473,53 @@ async def write_framework(idea: str, paper_ids: list[str]) -> dict[str, Any]:
                 "Introduction": "", "Related Work": "", "Method": "", "Experiments": "", "Conclusion": "",
             },
             "references": library_refs,
+            "rejected_hallucinated_refs": 0,
             "mermaid": _mermaid_stub(idea),
         }
 
-    out = await llm.chat_json(
-        f"【研究想法】\n{idea}\n\n【可引用的真实文献（只允许从这里选）】\n{refs_text}\n\n"
-        '输出 JSON：{"framework":{"Abstract":"","Introduction":"","RelatedWork":"","Method":"","Experiments":"","Conclusion":""},'
-        '"references":[{"title":"","year":"","reason":"为何引用"}],'
-        '"mermaid":"用 mermaid flowchart 语法描述方法架构，节点名用英文"}',
-        system=llm.GUARDRAIL + "\nreferences 数组中的每一条都必须在提供的文献清单中出现过，严禁虚构。",
-        max_tokens=1800,
-    )
+    try:
+        out = await llm.chat_json(
+            f"【研究想法】\n{idea}\n\n【可引用的真实文献（只允许从这里选）】\n{refs_text}\n\n"
+            '输出 JSON：{"framework":{"Abstract":"","Introduction":"","RelatedWork":"","Method":"","Experiments":"","Conclusion":""},'
+            '"references":[{"title":"","year":"","reason":"为何引用"}],'
+            '"mermaid":"用 mermaid flowchart 语法描述方法架构，节点名用英文"}',
+            system=llm.GUARDRAIL + "\nreferences 数组中的每一条都必须在提供的文献清单中出现过，严禁虚构。",
+            max_tokens=1800,
+        )
+        if not isinstance(out, dict):
+            raise ValueError("模型 JSON 顶层不是对象")
+    except Exception as exc:
+        reason = _structured_failure("写作框架生成", exc)
+        return {
+            "degraded": True,
+            "error": reason,
+            "framework": {
+                "Abstract": reason,
+                "Introduction": "",
+                "Related Work": "",
+                "Method": "",
+                "Experiments": "",
+                "Conclusion": "",
+            },
+            "references": library_refs,
+            "rejected_hallucinated_refs": 0,
+            "mermaid": _mermaid_stub(idea),
+        }
     # 二次校验：剔除模型可能虚构的参考文献（Guardrails）
     allowed = {r["title"].lower().strip() for r in library_refs}
-    out["references"] = [r for r in out.get("references", []) if r.get("title", "").lower().strip() in allowed]
-    out["rejected_hallucinated_refs"] = len(out.get("references", [])) - len(out["references"])
+    accepted, rejected = [], 0
+    raw_references = out.get("references", [])
+    if not isinstance(raw_references, list):
+        raw_references = []
+    for ref in raw_references:
+        raw_title = ref.get("title", "") if isinstance(ref, dict) else ""
+        title = raw_title if isinstance(raw_title, str) else ""
+        if title.lower().strip() in allowed:
+            accepted.append(ref)
+        else:
+            rejected += 1
+    out["references"] = accepted
+    out["rejected_hallucinated_refs"] = rejected
     return {"degraded": False, "library_refs": library_refs, **out}
 
 
@@ -470,12 +540,26 @@ async def translate(text: str, direction: str = "zh2en", style: str = "academic"
     if not llm.available():
         return {"degraded": True, "translated": text, "glossary": [], "note": "未配置模型，返回原文"}
     target = "英文学术写作（IEEE/ACM 风格）" if direction == "zh2en" else "中文学术表达"
-    out = await llm.chat_json(
-        f"【原文】\n{text}\n\n【目标】\n翻译为{target}，{style} 语域。\n\n"
-        '输出 JSON：{"translated":"译文","glossary":[{"src":"原术语","dst":"对应术语"}],'
-        '"split_sentences":["拆分后的句子1","句子2"],"notes":"翻译要点"}',
-        system=llm.GUARDRAIL,
-    )
+    try:
+        out = await llm.chat_json(
+            f"【原文】\n{text}\n\n【目标】\n翻译为{target}，{style} 语域。\n\n"
+            '输出 JSON：{"translated":"译文","glossary":[{"src":"原术语","dst":"对应术语"}],'
+            '"split_sentences":["拆分后的句子1","句子2"],"notes":"翻译要点"}',
+            system=llm.GUARDRAIL,
+        )
+        if not isinstance(out, dict):
+            raise ValueError("模型 JSON 顶层不是对象")
+    except Exception as exc:
+        reason = _structured_failure("学术翻译", exc)
+        return {
+            "degraded": True,
+            "error": reason,
+            "translated": "",
+            "note": reason,
+            "glossary": [],
+            "split_sentences": [],
+            "notes": "",
+        }
     return {"degraded": False, **out}
 
 
