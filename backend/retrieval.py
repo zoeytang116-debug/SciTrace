@@ -129,8 +129,10 @@ class HybridIndex:
         for scores in (sparse, dense):
             ranked = np.argsort(-scores)
             for rank, i in enumerate(ranked):
-                if scores[i] <= 0 and rank > 0:
-                    continue
+                # 中文问句对英文片段可能整路零分：零分片段不能因为排第一就被召回，
+                # 否则会返回库里第一条（首页作者块）并给出错误的“未提及”。
+                if scores[i] <= 0:
+                    break
                 rrf[i] += 1.0 / (RETRIEVAL.rrf_k + rank + 1)
 
         order = np.argsort(-rrf)[: top_k * 2]

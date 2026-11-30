@@ -56,6 +56,83 @@ NUMBER_UNIT_EVIDENCE = re.compile(
 )
 
 
+BILINGUAL_TERMS: dict[str, str] = {
+    "优化器": "optimizer adam",
+    "学习率": "learning rate lrate warmup",
+    "梯度": "gradient clipping",
+    "正则化": "regularization dropout weight decay",
+    "过拟合": "overfitting dropout",
+    "损失": "loss function",
+    "激活": "activation gelu relu",
+    "位置编码": "positional encoding",
+    "注意力": "attention",
+    "多头": "multi-head",
+    "编码器": "encoder",
+    "解码器": "decoder",
+    "层归一化": "layer normalization",
+    "归一化": "normalization",
+    "残差": "residual",
+    "预训练": "pre-training pretraining",
+    "微调": "fine-tuning finetune",
+    "分词": "tokenization byte-pair",
+    "词表": "vocabulary",
+    "数据集": "dataset corpus",
+    "训练集": "training set",
+    "测试集": "test set development set",
+    "批大小": "batch size",
+    "参数量": "number of parameters",
+    "超参数": "hyperparameters",
+    "层数": "layers",
+    "维度": "dimensions",
+    "头数": "attention heads",
+    "推理": "inference",
+    "解码策略": "beam search decoding",
+    "消融": "ablation",
+    "序列长度": "sequence length",
+    "上下文": "context window",
+    "作者": "authors affiliation university",
+    "结论": "conclusion",
+    "局限": "limitations",
+    "贡献": "contribution",
+}
+
+
+def _expand_query(question: str) -> str:
+    """中文问句补召回：命中术语表时追加对应的英文原文关键词，不改写原问句。"""
+    extra = [en for zh, en in BILINGUAL_TERMS.items() if zh in question]
+    if not extra:
+        return question
+    return question + " " + " ".join(extra)
+
+
+def _hybrid_hits(
+    question: str, paper_ids: list[str] | None, top_k: int
+) -> list[dict[str, Any]]:
+    """原查询与术语扩展查询各召回一次，按片段合并排序。
+
+    中文问句里的词在英文原文里不存在（"优化器" vs "optimizer"），
+    单路检索会只被题目里的英文单词或数字带偏，因此补一路术语扩展召回。
+    """
+    base = INDEX.search(question, paper_ids, top_k=top_k)
+    expanded = _expand_query(question)
+    if expanded == question:
+        return base
+    extra = INDEX.search(expanded, paper_ids, top_k=top_k)
+    fused: dict[tuple[str, int, str], dict[str, Any]] = {}
+    for hits in (base, extra):
+        for rank, hit in enumerate(hits, start=1):
+            key = (hit["paper_id"], hit["page"], hit.get("text", ""))
+            item = fused.get(key)
+            if item is None:
+                item = dict(hit)
+                item["score"] = 0.0
+                fused[key] = item
+            # 两路结果按名次做 RRF 融合：同时被两路命中的片段自然排前，
+            # 只在扩展路命中的关键词片段（如 optimizer 段）也能挤进 top_k。
+            item["score"] += 1.0 / (60 + rank)
+    return sorted(fused.values(), key=lambda h: -h["score"])[:top_k]
+
+
 def plan_task(question: str, paper_ids: list[str], intent_override: str = "") -> dict[str, Any]:
     """可观测的任务规划：意图识别 + 检索范围决策 + 工具链选择。"""
     intent = intent_override
@@ -243,7 +320,7 @@ def _evidence_priority(text: str, question: str) -> tuple[float, int]:
 
 def _multi_paper_hits(question: str, paper_ids: list[str], top_k: int) -> list[dict[str, Any]]:
     """多篇问题按论文配额召回，数值型证据优先，再按分数补满。"""
-    query = question
+    query = _expand_query(question)
     parameter_question = bool(PARAMETER_QUERY.search(question))
     context_question = bool(CONTEXT_QUERY.search(question))
     if parameter_question:
@@ -341,7 +418,7 @@ def _comparison_hits(question: str, paper_ids: list[str], top_k: int) -> list[di
         return True
 
     for paper_id in paper_ids:
-        hits = INDEX.search(question, [paper_id], top_k=max(8, top_k * 2))
+        hits = INDEX.search(_expand_query(question), [paper_id], top_k=max(8, top_k * 2))
         if numeric_comparison:
             seen_in_paper = {(hit["page"], hit.get("text", "")) for hit in hits}
             for chunk in all_chunks([paper_id]):
@@ -392,7 +469,7 @@ def _retrieve_hits(question: str, paper_ids: list[str], top_k: int) -> list[dict
             return _comparison_hits(question, paper_ids, top_k)
         return _multi_paper_hits(question, paper_ids, top_k)
     candidate_k = max(top_k * 3, 24) if AUTHOR_QUERY.search(question) else top_k
-    hits = INDEX.search(question, paper_ids or None, top_k=candidate_k)
+    hits = _hybrid_hits(question, paper_ids or None, candidate_k)
     if AUTHOR_QUERY.search(question):
         seen = {(hit["paper_id"], hit["page"], hit["text"]) for hit in hits}
         for chunk in all_chunks(paper_ids or None):
