@@ -149,7 +149,7 @@ story.append(Paragraph(
     S["sub"]))
 story.append(table([
     ["项目", "内容"],
-    ["参赛信息", "第十八届传智杯 · B 组个人赛 · 山西科技学院 · 唐丽晴（计算机 2404）"],
+    ["参赛信息", "第九届传智杯 · B 组个人赛 · 山西科技学院 · 唐丽晴（计算机 2404）"],
     ["省赛成绩", "一等奖 · 91 分 · B 组山西省第 1 · 晋级国赛"],
     ["线上作品", "https://zoey11677-scitrace.ms.show（魔搭创空间，免费 CPU）"],
     ["代码仓库", "https://github.com/zoeytang116-debug/SciTrace（41 条细粒度 commit）"],
