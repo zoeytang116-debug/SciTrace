@@ -297,7 +297,7 @@ def run_copy_suite(state: VerifyState, base: str) -> None:
     run_case(state, "d", "非法编号 abc123", "HTTP 400 中文原因 / 篇数不变", case_d)
 
     expected_papers = 22 if state.a_ok else 21
-    expected_chunks = 2672 + state.imported_chunks
+    expected_chunks = 2673 + state.imported_chunks
 
     def case_e():
         status, body = http_json(base, "GET", "/api/health", timeout=15)
@@ -409,7 +409,7 @@ def run_official_suite(state: VerifyState, base: str, digest_before: str) -> str
         ok = (
             status == 200
             and body.get("papers") == 21
-            and body.get("chunks") == 2672
+            and body.get("chunks") == 2673
             and body.get("dedup_threshold") == 0.63
         )
         return ok, (
@@ -417,7 +417,7 @@ def run_official_suite(state: VerifyState, base: str, digest_before: str) -> str
             f"dedup_threshold={body.get('dedup_threshold')}"
         )
 
-    regression("e", "基础统计", "papers=21 / chunks=2672 / dedup_threshold=0.63", case_e)
+    regression("e", "基础统计", "papers=21 / chunks=2673 / dedup_threshold=0.63", case_e)
 
     def case_f():
         status, body = http_json(base, "POST", "/api/graph", {}, timeout=120)
@@ -519,7 +519,7 @@ def render_report(state: VerifyState, meta: dict) -> str:
             "",
             "## 说明",
             "",
-            "- 副本库初始为正式库快照（21 篇 / 2672 块）；用例 a 入库后为 22 篇。",
+            "- 副本库初始为正式库快照（21 篇 / 2673 块）；用例 a 入库后为 22 篇。",
             "- j/k/l/m 使用脚本内置桩服务注入超时、非 PDF、损坏 PDF、HTTP 500，"
             "通过 `ARXIV_PDF_BASE_URL` + `ARXIV_TIMEOUT_S=1` 指向桩服务，不访问外网。",
             "- 正式库回归只执行只读用例（health / graph / qa / 数据指纹），"
