@@ -28,6 +28,22 @@ def _env(key: str, default: str = "") -> str:
     return os.getenv(key, default).strip()
 
 
+def resolve_pdf_path(value: str | Path) -> Path:
+    """把库内存储的 pdf_path 解析为可打开的绝对路径。
+
+    库内记录的是相对项目根目录的路径（如 data/uploads/x.pdf）；容器部署时
+    进程工作目录可能不是项目根目录，直接 Path(...) 会误判为文件缺失。
+    """
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    for base in (PROJECT_DIR, BASE_DIR, Path.cwd()):
+        candidate = base / path
+        if candidate.exists():
+            return candidate
+    return PROJECT_DIR / path
+
+
 # arXiv 导入：下载超时、下载地址与体积上限均可通过环境变量覆盖（验收脚本用本地桩服务注入故障）。
 ARXIV_TIMEOUT_S = float(_env("ARXIV_TIMEOUT_S", "30"))
 ARXIV_PDF_BASE_URL = _env("ARXIV_PDF_BASE_URL", "https://arxiv.org/pdf").rstrip("/")

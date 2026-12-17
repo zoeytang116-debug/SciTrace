@@ -13,6 +13,7 @@ from typing import Any
 import pymupdf as fitz
 
 import llm
+from config import resolve_pdf_path
 from retrieval import INDEX
 from store import all_chunks, get_paper
 
@@ -22,7 +23,7 @@ REFUSAL_MESSAGE = "文献中未提及相关内容。"
 
 
 def _paper_lines(pdf_path: str) -> list[dict[str, Any]]:
-    doc = fitz.open(Path(pdf_path))
+    doc = fitz.open(resolve_pdf_path(pdf_path))
     rows: list[dict[str, Any]] = []
     try:
         for pno, page in enumerate(doc, start=1):

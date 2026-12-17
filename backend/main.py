@@ -40,7 +40,7 @@ import local_qa
 import messages
 import parsing
 import store
-from config import ARXIV_MAX_BYTES, ARXIV_PDF_BASE_URL, ARXIV_TIMEOUT_S, LLM, UPLOAD_DIR
+from config import ARXIV_MAX_BYTES, ARXIV_PDF_BASE_URL, ARXIV_TIMEOUT_S, LLM, UPLOAD_DIR, resolve_pdf_path
 from retrieval import INDEX
 
 
@@ -115,7 +115,7 @@ def _ensure_demo_paper() -> None:
     if existing and existing.get("author_details"):
         return
 
-    source = Path(existing["pdf_path"]) if existing and existing.get("pdf_path") else DEMO_SOURCE
+    source = resolve_pdf_path(existing["pdf_path"]) if existing and existing.get("pdf_path") else DEMO_SOURCE
     if not source.exists():
         return
     paper_id = existing["id"] if existing else DEMO_ID
@@ -675,9 +675,10 @@ async def get_parse_json(paper_id: str) -> dict[str, Any]:
 @app.get("/api/papers/{paper_id}/file")
 async def get_paper_file(paper_id: str) -> FileResponse:
     paper = store.get_paper(paper_id)
-    if not paper or not Path(paper["pdf_path"]).exists():
+    pdf_path = resolve_pdf_path(paper["pdf_path"]) if paper and paper.get("pdf_path") else None
+    if not paper or not pdf_path or not pdf_path.exists():
         raise HTTPException(404, "PDF 文件缺失")
-    return FileResponse(paper["pdf_path"], media_type="application/pdf")
+    return FileResponse(pdf_path, media_type="application/pdf")
 
 
 @app.get("/api/papers/{paper_id}/page/{page_no}.png")
@@ -688,7 +689,7 @@ async def get_page_png(paper_id: str, page_no: int, dpi: int = 130) -> Response:
         raise HTTPException(404, "文献不存在")
     import pymupdf as fitz
 
-    doc = fitz.open(paper["pdf_path"])
+    doc = fitz.open(resolve_pdf_path(paper["pdf_path"]))
     if page_no < 1 or page_no > doc.page_count:
         doc.close()
         raise HTTPException(400, "页码越界")
