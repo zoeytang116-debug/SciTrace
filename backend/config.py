@@ -34,7 +34,8 @@ def resolve_pdf_path(value: str | Path) -> Path:
     库内记录的是相对项目根目录的路径（如 data/uploads/x.pdf）；容器部署时
     进程工作目录可能不是项目根目录，直接 Path(...) 会误判为文件缺失。
     """
-    path = Path(value)
+    # Windows 上入库的路径可能带反斜杠，Linux 容器里需统一成正斜杠。
+    path = Path(str(value).replace("\\", "/"))
     if path.is_absolute():
         return path
     for base in (PROJECT_DIR, BASE_DIR, Path.cwd()):
