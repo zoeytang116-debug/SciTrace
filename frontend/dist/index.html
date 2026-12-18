@@ -1932,22 +1932,34 @@
           if (!g.pages.includes(c.page)) g.pages.push(c.page);
           if (!g.excerpt) g.excerpt = String(c.text || "").replace(/\s+/g, " ").trim();
         });
+        const order = Array.from(state.pickedIds);
+        const pickedTitles = new Map();
+        state.papers.forEach((p) => {
+          if (state.pickedIds.has(p.id)) pickedTitles.set(p.title || p.filename, p.id);
+        });
+        groups.sort((a, b) => {
+          const ia = order.indexOf(pickedTitles.get(a.title));
+          const ib = order.indexOf(pickedTitles.get(b.title));
+          return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+        });
         groups.forEach((g) => {
           const box = document.createElement("div");
           box.className = "multi-ev";
           const head = document.createElement("div");
           head.className = "multi-ev-head";
+          const alias = paperAlias({ title: g.title });
+          head.appendChild(createTextElement("span", "paper-alias", alias));
           head.appendChild(
             createTextElement("span", "evidence-anchor", g.pages.map((p) => `第 ${p} 页`).join(" / "))
           );
-          const shortTitle = g.title.split(/[:：]/)[0].slice(0, 30);
-          head.appendChild(createTextElement("span", "multi-ev-title", `《${shortTitle}》`));
+          const fullTitle = g.title.length > 52 ? `${g.title.slice(0, 52).replace(/\s+\S*$/, "")}…` : g.title;
+          head.appendChild(createTextElement("span", "multi-ev-title", `《${fullTitle}》`));
           box.appendChild(head);
           box.appendChild(
             createTextElement(
               "pre",
               "multi-ev-body",
-              `${g.excerpt.slice(0, 60)}${g.excerpt.length > 60 ? "…" : ""}`
+              `${g.excerpt.slice(0, 80)}${g.excerpt.length > 80 ? "…" : ""}`
             )
           );
           citeLayer.appendChild(box);
