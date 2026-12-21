@@ -8,7 +8,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (BaseDocTemplate, Frame, PageTemplate, Paragraph,
-                                Spacer, Table, TableStyle, KeepTogether)
+                                Spacer, Table, TableStyle, KeepTogether, PageBreak)
 
 pdfmetrics.registerFont(TTFont("MSYH", r"C:\Windows\Fonts\msyh.ttc", subfontIndex=0))
 pdfmetrics.registerFont(TTFont("MSYHBD", r"C:\Windows\Fonts\msyhbd.ttc", subfontIndex=0))
@@ -27,9 +27,9 @@ OUT = os.path.join(OUT_DIR, "演示视频分镜与台词-国赛版.pdf")
 
 S = {}
 S["h1"] = ParagraphStyle("h1", fontName="MSYHBD", fontSize=15, leading=22, textColor=NAVY,
-                         spaceBefore=2, spaceAfter=5)
+                         spaceBefore=2, spaceAfter=5, keepWithNext=1)
 S["h2"] = ParagraphStyle("h2", fontName="MSYHBD", fontSize=11.4, leading=17, textColor=NAVY,
-                         spaceBefore=8, spaceAfter=3)
+                         spaceBefore=8, spaceAfter=3, keepWithNext=1)
 S["body"] = ParagraphStyle("body", fontName="MSYH", fontSize=9.4, leading=14.6,
                            textColor=colors.HexColor("#1F2A30"), spaceAfter=4)
 S["cell"] = ParagraphStyle("cell", fontName="MSYH", fontSize=8.6, leading=13.2)
@@ -45,15 +45,22 @@ S["say"] = ParagraphStyle("say", fontName="MSYH", fontSize=10.2, leading=16.8,
                           textColor=colors.HexColor("#0F2E3A"), spaceAfter=2, wordWrap="CJK")
 S["sayh"] = ParagraphStyle("sayh", fontName="MSYHBD", fontSize=8.8, leading=13, textColor=TEAL,
                            wordWrap="CJK")
-S["mute"] = ParagraphStyle("mute", fontName="MSYH", fontSize=8.6, leading=13.4, textColor=GREY,
-                           spaceBefore=2, spaceAfter=1)
+S["mute"] = ParagraphStyle("mute", fontName="MSYHBD", fontSize=8.4, leading=13, textColor=GREY,
+                           spaceBefore=3, spaceAfter=1, wordWrap="CJK")
+S["shot"] = ParagraphStyle("shot", fontName="MSYH", fontSize=8.4, leading=12.8, textColor=GREY,
+                           leftIndent=10, spaceAfter=1, wordWrap="CJK")
 
 
 def saybox(lines):
-    """浅青底框：唯一要读出口的口播台词。"""
+    """浅青底框：唯一要读出口的口播台词。lines 里可以是纯字符串，或 (镜号, 文本)。"""
     data = [[Paragraph("【口播台词 · 照着念】只有这里面的字要读出口", S["sayh"])]]
     for ln in lines:
-        data.append([Paragraph("「%s」" % ln, S["say"])])
+        if isinstance(ln, tuple):
+            tag, txt = ln
+            body = '<font color="#1B7C8C"><b>%s</b></font>　「%s」' % (tag, txt)
+        else:
+            body = "「%s」" % ln
+        data.append([Paragraph(body, S["say"])])
     t = Table(data, colWidths=[168 * mm])
     t.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EAF4F6")),
@@ -65,7 +72,7 @@ def saybox(lines):
         ("TOPPADDING", (0, 0), (-1, 0), 5),
         ("BOTTOMPADDING", (0, -1), (-1, -1), 6),
     ]))
-    return t
+    return KeepTogether([t])
 
 
 def P(t, st="body"):
@@ -85,8 +92,8 @@ def table(rows, widths, head=True, zebra=True):
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 5),
         ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+        ("TOPPADDING", (0, 0), (-1, -1), 2.8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2.8),
     ]
     if head:
         cmds += [("BACKGROUND", (0, 0), (-1, 0), NAVY),
@@ -127,7 +134,7 @@ def build():
         canv.rect(0, A4[1] - 11 * mm, A4[0], 11 * mm, stroke=0, fill=1)
         canv.setFillColor(colors.white)
         canv.setFont("MSYHBD", 8)
-        canv.drawString(21 * mm, A4[1] - 7.6 * mm, "SciTrace · 文溯　｜　演示视频分镜与台词（国赛版 v3）")
+        canv.drawString(21 * mm, A4[1] - 7.6 * mm, "SciTrace · 文溯　｜　演示视频分镜与台词（国赛版 v4）")
         canv.setFillColor(GREY)
         canv.setFont("MSYH", 8)
         canv.drawRightString(A4[0] - 21 * mm, 9 * mm, "%d" % canv.getPageNumber())
@@ -160,84 +167,109 @@ def build():
         ["S2 主链路", "0:25–1:45", "单篇问答 → 跳页高亮 → 拒答", "每句话都能点回原文"],
         ["S3 多文", "1:45–2:20", "三篇对比 + 综述引用列表", "跨文献不乱、按篇作答"],
         ["S4 协同", "2:20–3:20", "豆包下卡 → Codex 改 → 我核验", "人定标准，AI 执行，人验证据"],
-        ["S5 收尾", "3:20–4:00", "健康端点 + 自愈 + 成绩", "评审期它能活着"],
+        ["S5 收尾", "3:20–4:00", "健康端点 + 自愈 + 成绩", "重启也不丢数据"],
     ], [26 * mm, 26 * mm, 62 * mm, 54 * mm]))
 
-    st.append(P("二　逐段台词（只有口播框里的字要念）", "h1"))
-    st.append(callout("这一节怎么看（先分清哪句要念，再练念法）",
-                      "① <b>只有浅青色框里的「口播台词」</b>，是你对着麦克风要念的字。"
-                      "② 标着〔不念〕的<b>画面、操作、屏幕字幕</b>，是给录屏和剪辑看的——屏幕会打出来，但嘴里不要念。"
-                      "③ S2、S4 是表格：只念「口播台词」那一列。"
+    st.append(P("二　逐段台词（只有浅青框里的字要念）", "h1"))
+    st.append(callout("这一节怎么看（五段格式完全一样）",
+                      "① 每一段都是同一个顺序：灰色<b>〔不念 · 画面〕</b> → 浅青框<b>【口播台词 · 照着念】</b> → 灰色<b>〔不念 · 屏幕字幕〕</b>。"
+                      "② <b>只有浅青框里的字要读出口</b>；上下灰色的是给录屏和剪辑看的——屏幕会打出来，但嘴里不要念。"
+                      "③ 带编号的（S2-1、S4-1…）按编号一一对应：口播框里同一编号的那句，配的就是同编号的画面。"
                       "④ 念法：「／」是换气点，停半拍；<b>加粗</b>读重音，数字放慢半拍；句尾降调收住。",
                       bg=LIGHT, bar=TEAL))
     st.append(Spacer(1, 3))
     st.append(P("<b>S1　0:00–0:25　开场</b>", "h2"))
-    st.append(P("〔不念 · 画面〕深色底，居中片名「SciTrace · 文溯」，右下角小字「第九届传智杯 B 组 · 个人赛」。", "mute"))
+    st.append(P("〔不念 · 画面〕", "mute"))
+    st.append(P("S1　深色底，居中片名「SciTrace · 文溯」，右下角小字「第九届传智杯 B 组 · 个人赛」。", "shot"))
     st.append(saybox([
         "评委老师好，我是山西科技学院计算机 2404 班的唐丽晴，作品叫 SciTrace，文溯。",
         "大模型读论文，最怕的不是读不懂，／是它<b>一本正经地编</b>。",
         "我做的就一件事：让它说的每句话，／都能点回原文的<b>那一页、那一个框</b>。",
         "这不是给科研软件加个 AI 按钮——／拿掉模型，它就不成立。这，就叫 <b>AI 原生</b>。",
     ]))
-    st.append(P("〔不念 · 屏幕字幕〕AI 原生 · 让每句话都能点回原文　｜　念法：第 2–4 句，每句后停半拍，别连成一口气", "mute"))
+    st.append(P("〔不念 · 屏幕字幕〕", "mute"))
+    st.append(P("S1　AI 原生 · 让每句话都能点回原文　｜　念法：第 2–4 句，每句后停半拍，别连成一口气", "shot"))
 
+    st.append(PageBreak())
     st.append(P("<b>S2　0:25–1:45　主链路（现场真跑，不要剪断）</b>", "h2"))
-    st.append(P("〔不念〕表里只有「口播台词」一列要念；「画面 / 操作」是手在做什么，「屏幕字幕」是屏幕上打的字。", "mute"))
-    st.append(table([
-        ["镜号", "画面 / 操作（不念）", "口播台词 · 照着念", "屏幕字幕（不念）"],
-        ["S2-1", "打开首页，展示 21 篇文献库，点开 Attention 那篇",
-         "库里有 21 篇论文，两千六百七十三个文本块，／每一块都带着页码和坐标。／先问官方题里的第 6 作者：这篇论文第六作者是谁，在哪个机构？",
-         "21 篇 / 2673 块"],
-        ["S2-2", "等答案出现，点引用锚点跳到第 1 页，红框高亮作者块",
-         "它答 Aidan N. Gomez，多伦多大学，第 1 页。／点一下——<b>红框就是署名那一行</b>。／这一块不是模型凭记忆给的，是解析器从版面上切出来的原文证据。",
-         "第 6 作者 → p1 署名行"],
-        ["S2-3", "继续问：Base 模型训练用了多少张什么型号的 GPU？",
-         "再问一个数字题：训练用了多少张、什么型号的 GPU？／<b>八张 NVIDIA P100</b>，落在第 7 页的 3.2.2 节。／数字题我单独加了权：带数字和单位的原句，往前排。",
-         "8 × P100 → p7"],
-        ["S2-4", "问一个原文里没有的问题：这篇论文的作者本科在哪读的？",
-         "最后问一个原文里没有的问题：这位作者本科在哪读的？／它不猜，直接说：<b>文献中未提及</b>。／还告诉你为什么——证据里只有姓名、机构和邮箱，没有教育背景。／查不到就说查不到，这是产品主张，不是缺陷。",
-         "查不到就说查不到"],
-    ], [14 * mm, 52 * mm, 78 * mm, 24 * mm]))
+    st.append(P("〔不念 · 画面〕", "mute"))
+    for t in [
+        "<b>S2-1</b>　打开首页，展示 21 篇文献库，点开 Attention 那篇",
+        "<b>S2-2</b>　等答案出现，点引用锚点跳到第 1 页，红框高亮作者块",
+        "<b>S2-3</b>　继续问：Base 模型训练用了多少张什么型号的 GPU？",
+        "<b>S2-4</b>　问一个原文里没有的问题：这篇论文的作者本科在哪读的？",
+    ]:
+        st.append(P(t, "shot"))
+    st.append(saybox([
+        ("S2-1", "库里有 21 篇论文，两千六百七十三个文本块，／每一块都带着页码和坐标。／先问官方题里的第 6 作者：这篇论文第六作者是谁，在哪个机构？"),
+        ("S2-2", "它答 Aidan N. Gomez，多伦多大学，第 1 页。／点一下——<b>红框就是署名那一行</b>。／这一块不是模型凭记忆给的，是解析器从版面上切出来的原文证据。"),
+        ("S2-3", "再问一个数字题：训练用了多少张、什么型号的 GPU？／<b>八张 NVIDIA P100</b>，落在第 7 页的 3.2.2 节。／数字题我单独加了权：带数字和单位的原句，往前排。"),
+        ("S2-4", "最后问一个原文里没有的问题：这位作者本科在哪读的？／它不猜，直接说：<b>文献中未提及</b>。／还告诉你为什么——证据里只有姓名、机构和邮箱，没有教育背景。／查不到就说查不到，这是产品主张，不是缺陷。"),
+    ]))
+    st.append(P("〔不念 · 屏幕字幕〕", "mute"))
+    for t in [
+        "<b>S2-1</b>　21 篇 / 2673 块",
+        "<b>S2-2</b>　第 6 作者 → p1 署名行",
+        "<b>S2-3</b>　8 × P100 → p7",
+        "<b>S2-4</b>　查不到就说查不到",
+    ]:
+        st.append(P(t, "shot"))
 
     st.append(P("<b>S3　1:45–2:20　多文对比与综述</b>", "h2"))
-    st.append(P("〔不念 · 画面〕选 GPT-1、GPT-2、GPT-3 三篇，先问上下文长度，再点一次「综述」。", "mute"))
+    st.append(P("〔不念 · 画面〕", "mute"))
+    st.append(P("S3　选 GPT-1、GPT-2、GPT-3 三篇，先问上下文长度，再点一次「综述」。", "shot"))
     st.append(saybox([
         "勾选 GPT-1、GPT-2、GPT-3，一起问上下文长度。／它分篇作答：<b>512、1024、2048</b>，页码分开给。",
         "三篇一起问，最怕长的那篇把短的证据挤掉。／所以每篇保底两条证据，谁也挤不掉谁。",
         "再点综述：三篇一起生成，／<b>每一条结论后面都挂着引用</b>。",
     ]))
-    st.append(P("〔不念 · 屏幕字幕〕分篇保底 · 每条结论带引用", "mute"))
+    st.append(P("〔不念 · 屏幕字幕〕", "mute"))
+    st.append(P("S3　分篇保底 · 每条结论带引用", "shot"))
 
+    st.append(PageBreak())
     st.append(P("<b>S4　2:20–3:20　AI 协同过程复现（必含段，别加速跳过）</b>", "h2"))
     st.append(callout("这段要证明的不是「我用了 AI」，而是「我知道怎么指挥 AI、也知道怎么验它」",
                       "评委看过太多「AI 帮我写完了」。这段的落点必须是：问题由我定位，任务卡由我写，验收由我做，AI 只负责执行。"
                       "镜头里必须出现真实 diff、真实接口返回、真实复跑。", bg=WARNBG, bar=GOLD))
     st.append(Spacer(1, 4))
-    st.append(P("〔不念〕表里只念「口播台词」一列；「画面」是给录屏看的。", "mute"))
-    st.append(table([
-        ["镜号", "画面（不念）", "口播台词 · 照着念"],
-        ["S4-1", "左右分屏：左豆包会话，右 Codex。光标停在提示词第一行「读 00-Codex入口.md 全文」（路径打码）",
-         "这个项目不是我一个人写的，也不是让 AI 全自动做完的——／中间有一条能复现的链子。／第一步，问题我自己定位：九题里 M3、M4 一开始答不出来，可 GPT-2 原文里明明写着。／一查，<b>问题在排序，不在模型</b>。"],
-        ["S4-2", "展示 00-Codex入口.md 的硬规则与任务清单两节，滚动两屏",
-         "第二步，把结论写成一张任务卡：／项目是什么、什么不能动、基线多少、怎么算通过。／每次只发一句：读文件，做第几项。它就不会跑偏。"],
-        ["S4-3", "Codex 侧滚动 diff，停在新增的比较题保底函数上",
-         "第三步，它动手改。／交上来的是 diff，不是一句「我做好了」。"],
-        ["S4-4", "切回终端：git diff --stat、GET /api/health、九题复跑表格依次出现",
-         "第四步最花时间：它说做完了，<b>我不信</b>。／真环境把九题重跑：库里的数据、接口的返回、引用页码，一条条对。／有一次它报 8/9，我一复跑，Q1 答不出机构，M3、M4 直接拒答——那一版，打回重改，复测通过才敢写进文档。"],
-        ["S4-5", "画面停在「9/9 有据 · 8/9 答对 · 0 崩溃」，配一行小字「未答对的那题：原文未报告总参数量」",
-         "这段协同真正的产出不是代码，／是一份别人能复核的记录：有 diff、有真实输出、有回归结论。／<b>人定标准，人验收，AI 执行。</b>"],
-    ], [14 * mm, 70 * mm, 84 * mm]))
+    st.append(P("〔不念 · 画面〕", "mute"))
+    for t in [
+        "<b>S4-1</b>　左右分屏：左豆包会话，右 Codex。光标停在提示词第一行「读 00-Codex入口.md 全文」（路径打码）",
+        "<b>S4-2</b>　展示 00-Codex入口.md 的硬规则与任务清单两节，滚动两屏",
+        "<b>S4-3</b>　Codex 侧滚动 diff，停在新增的比较题保底函数上",
+        "<b>S4-4</b>　切回终端：git diff --stat、GET /api/health、九题复跑表格依次出现",
+        "<b>S4-5</b>　画面停在「9/9 有据 · 8/9 答对 · 0 崩溃」，配一行小字「未答对的那题：原文未报告总参数量」",
+    ]:
+        st.append(P(t, "shot"))
+    st.append(saybox([
+        ("S4-1", "这个项目不是我一个人写的，也不是让 AI 全自动做完的——／中间有一条能复现的链子。／第一步，问题我自己定位：九题里 M3、M4 一开始答不出来，可 GPT-2 原文里明明写着。／一查，<b>问题在排序，不在模型</b>。"),
+        ("S4-2", "第二步，把结论写成一张任务卡：／项目是什么、什么不能动、基线多少、怎么算通过。／每次只发一句：读文件，做第几项。它就不会跑偏。"),
+        ("S4-3", "第三步，它动手改。／交上来的是 diff，不是一句「我做好了」。"),
+        ("S4-4", "第四步最花时间：它说做完了，<b>我不信</b>。／真环境把九题重跑：库里的数据、接口的返回、引用页码，一条条对。／有一次它报 8/9，我一复跑，Q1 答不出机构，M3、M4 直接拒答——那一版，打回重改，复测通过才敢写进文档。"),
+        ("S4-5", "这段协同真正的产出不是代码，／是一份别人能复核的记录：有 diff、有真实输出、有回归结论。／<b>人定标准，人验收，AI 执行。</b>"),
+    ]))
+    st.append(P("〔不念 · 屏幕字幕〕", "mute"))
+    for t in [
+        "<b>S4-1</b>　问题我定位",
+        "<b>S4-2</b>　任务卡我写",
+        "<b>S4-3</b>　AI 执行 · 交 diff",
+        "<b>S4-4</b>　人验收 · 真环境复跑",
+        "<b>S4-5</b>　9/9 有据 · 8/9 答对 · 0 崩溃　｜　未答对的那题：原文未报告总参数量",
+    ]:
+        st.append(P(t, "shot"))
 
     st.append(P("<b>S5　3:20–4:00　稳定性与收尾</b>", "h2"))
-    st.append(P("〔不念 · 画面〕终端依次出现：/api/health 的返回（21 篇 / 2673 块）→ 删库重启后的自动恢复日志 → 九题成绩表。", "mute"))
+    st.append(P("〔不念 · 画面〕", "mute"))
+    st.append(P("S5　终端依次出现：/api/health 的返回（21 篇 / 2673 块）→ 删库重启后的自动恢复日志 → 九题成绩表。", "shot"))
     st.append(saybox([
-        "评审一直到明年一月底，跑在免费实例上，中途一定会被重启。",
-        "所以我把启动快照更新到 21 篇、2673 个文本块：／删掉库文件再重启，<b>0.3 秒</b>自动恢复。",
+        "在线服务随时可能重启。／重启之后，库不能丢。",
+        "所以我把 21 篇、2673 个文本块做成启动快照：／删掉库文件再重启，<b>0.3 秒</b>自动恢复。",
         "九题全部有据、八题答对、零崩溃。／唯一没答对的那题，是 GPT-1 原文根本没写参数量——／它就照实说「未报告」，不猜。",
         "如果给它归个类：<b>Grounded AI，有据生成</b>——／不比谁更聪明，比谁每句话都有据可查。",
         "SciTrace，让大模型的每一句结论，都留下出处。谢谢。",
     ]))
-    st.append(P("〔不念 · 屏幕字幕〕9/9 有据 · 8/9 答对 · 0 崩溃　｜　21 篇 / 2673 块　｜　念法：最后一句放慢，「谢谢」之后停 1 秒再黑屏。", "mute"))
+    st.append(P("〔不念 · 屏幕字幕〕", "mute"))
+    st.append(P("S5　9/9 有据 · 8/9 答对 · 0 崩溃　｜　21 篇 / 2673 块　｜　念法：最后一句放慢，「谢谢」之后停 1 秒再黑屏。", "shot"))
 
     st.append(P("三　术语口径（讲之前先统一，别堆词）", "h1"))
     st.append(table([
